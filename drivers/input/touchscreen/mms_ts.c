@@ -517,12 +517,12 @@ static void melfas_set_power(void *priv, int power)
 		}
 		break;
 	case FB_BLANK_POWERDOWN:
-		for (i = 0; i < MAX_FINGERS; i++) {
-			input_mt_slot(info->input_dev, i);
-			input_mt_report_slot_state(info->input_dev,
-						MT_TOOL_FINGER, false);
+		for (i = 0; i < MAX_FINGERS; i++) /* { */ info->finger_state[i] = 0;
+			input_mt_sync(info->input_dev);
+		//	input_mt_report_slot_state(info->input_dev,
+		//				MT_TOOL_FINGER, false);
 			input_sync(info->input_dev);
-		}
+		/* }*/
 		if (info->enabled == 1) {
 			disable_irq(info->client->irq);
 			info->pdata->power(false);
@@ -581,12 +581,13 @@ melfas_fb_notifier_callback(struct notifier_block *self,
 		}
 		break;
 	case FB_BLANK_POWERDOWN:
-		for (i = 0; i < MAX_FINGERS; i++) {
-			input_mt_slot(info->input_dev, i);
-			input_mt_report_slot_state(info->input_dev,
-						MT_TOOL_FINGER, false);
-		input_sync(info->input_dev);
-		}
+		for (i = 0; i < MAX_FINGERS; i++) { info->finger_state[i] = 0;
+			
+		//	input_mt_report_slot_state(info->input_dev,
+		//				MT_TOOL_FINGER, false);
+		
+		} 
+		input_mt_sync(info->input_dev); input_sync(info->input_dev);
 		if (info->enabled == 1) {
 			disable_irq(info->client->irq);
 			info->pdata->power(false);
@@ -656,11 +657,11 @@ static void release_all_fingers(struct mms_ts_info *info)
 		}
 #endif
 		info->finger_state[i] = 0;
-		input_mt_slot(info->input_dev, i);
-		input_mt_report_slot_state(info->input_dev, MT_TOOL_FINGER,
-					   false);
+		
+	//	input_mt_report_slot_state(info->input_dev, MT_TOOL_FINGER,
+	//				   false);
 	}
-	input_sync(info->input_dev);
+	input_mt_sync(info->input_dev); input_sync(info->input_dev); 
 #if TOUCH_BOOSTER
 	set_dvfs_lock(info, 2);
 	pr_info("[TSP] dvfs_lock free.\n ");
@@ -744,6 +745,7 @@ static irqreturn_t mms_ts_interrupt(int irq, void *dev_id)
 {
 	struct mms_ts_info *info = dev_id;
 	struct i2c_client *client = info->client;
+	static struct { int x,y, major; } ptsd[MAX_FINGERS];
 	u8 buf[MAX_FINGERS * FINGER_EVENT_SZ] = { 0 };
 	int ret;
 	int i;
@@ -906,26 +908,18 @@ static irqreturn_t mms_ts_interrupt(int irq, void *dev_id)
 #endif
 			}
 #endif
-			input_mt_slot(info->input_dev, id);
-			input_mt_report_slot_state(info->input_dev,
-						   MT_TOOL_FINGER, false);
+		//	input_mt_slot(info->input_dev, id);
+		//	input_mt_report_slot_state(info->input_dev,
+		//				   MT_TOOL_FINGER, false);
 
-#if defined(SEC_TSP_DEBUG) || defined(SEC_TSP_VERBOSE_DEBUG)
+// #if defined(SEC_TSP_DEBUG) || defined(SEC_TSP_VERBOSE_DEBUG)
 			info->finger_state[id] = 0;
-#endif
+// #endif
 			continue;
 		}
 
-		input_mt_slot(info->input_dev, id);
-		input_mt_report_slot_state(info->input_dev,
-					   MT_TOOL_FINGER, true);
-		input_report_abs(info->input_dev, ABS_MT_WIDTH_MAJOR, tmp[4]);
-		input_report_abs(info->input_dev, ABS_MT_POSITION_X, x);
-		input_report_abs(info->input_dev, ABS_MT_POSITION_Y, y);
-		input_report_abs(info->input_dev, ABS_MT_TOUCH_MAJOR, tmp[6]);
-		input_report_abs(info->input_dev, ABS_MT_TOUCH_MINOR, tmp[7]);
-		input_report_abs(info->input_dev, ABS_MT_ANGLE, angle);
-		input_report_abs(info->input_dev, ABS_MT_PALM, palm);
+		ptsd[id].x = x; ptsd[id].y = y;
+		ptsd[id].major = tmp[6];
 
 #if 0/*defined(SEC_TSP_DEBUG)*/
 		if (info->finger_state[id] == 0) {
@@ -958,12 +952,19 @@ static irqreturn_t mms_ts_interrupt(int irq, void *dev_id)
 
 	}
 	input_sync(info->input_dev);
-	touch_is_pressed = 0;
-
+    touch_is_pressed = 0;
+	
 	for (i = 0; i < MAX_FINGERS; i++) {
-		if (info->finger_state[i] == 1)
+		if (info->finger_state[i] == 1) {
+			input_report_abs(info->input_dev, ABS_MT_TRACKING_ID, i);
+			input_report_abs(info->input_dev, ABS_MT_POSITION_X, ptsd[i].x); input_report_abs(info->input_dev, ABS_MT_POSITION_Y, ptsd[i].y);
+			input_report_abs(info->input_dev, ABS_MT_TOUCH_MAJOR, ptsd[i].major);
+			input_mt_sync(info->input_dev);
 			touch_is_pressed++;
+		}
 	}
+	if (!touch_is_pressed){ input_mt_sync(info->input_dev); }
+	input_sync(info->input_dev);
 
 #if TOUCH_BOOSTER
 	set_dvfs_lock(info, !!touch_is_pressed);
@@ -3311,12 +3312,15 @@ static int __devinit mms_ts_probe(struct i2c_client *client,
 #endif
 	__set_bit(INPUT_PROP_DIRECT, input_dev->propbit);
 
-	input_mt_init_slots(input_dev, MAX_FINGERS);
+//	input_mt_init_slots(input_dev, MAX_FINGERS);
+ /* plz No */
 	input_set_abs_params(input_dev, ABS_MT_WIDTH_MAJOR, 0, MAX_WIDTH, 0, 0);
 	input_set_abs_params(input_dev, ABS_MT_POSITION_X,
 			     0, (info->max_x)-1, 0, 0);
 	input_set_abs_params(input_dev, ABS_MT_POSITION_Y,
 				0, (info->max_y)-1, 0, 0);
+    input_set_abs_params(input_dev, ABS_MT_TRACKING_ID,
+		         0, MAX_FINGERS - 1, 0, 0);
 #ifdef CONFIG_SLP
 	input_set_abs_params(input_dev, ABS_X, 0, info->max_x, 0, 0);
 	input_set_abs_params(input_dev, ABS_Y, 0, info->max_y, 0, 0);
